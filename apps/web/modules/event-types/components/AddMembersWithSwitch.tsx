@@ -82,7 +82,7 @@ const CheckedHostField = ({
   teamId?: number;
   allowEmailInvites?: boolean;
 } & Omit<Partial<ComponentProps<typeof CheckedTeamSelect>>, "onChange" | "value">) => {
-  const { t } = useLocale();
+  const { t, i18n } = useLocale();
   const inviteMutation = trpc.viewer.teams.inviteMember.useMutation();
 
   // Handle inviting new members by email
@@ -92,28 +92,30 @@ const CheckedHostField = ({
         return { success: [], failed: emails };
       }
 
-      const success: string[] = [];
-      const failed: string[] = [];
+      // Process invites in parallel for better performance
+      const results = await Promise.all(
+        emails.map(async (email) => {
+          try {
+            await inviteMutation.mutateAsync({
+              teamId,
+              usernameOrEmail: email,
+              role: MembershipRole.MEMBER,
+              language: i18n.language,
+              creationSource: CreationSource.WEBAPP,
+            });
+            return { email, success: true };
+          } catch (error) {
+            return { email, success: false };
+          }
+        })
+      );
 
-      // Invite each email
-      for (const email of emails) {
-        try {
-          await inviteMutation.mutateAsync({
-            teamId,
-            usernameOrEmail: email,
-            role: MembershipRole.MEMBER,
-            language: "en",
-            creationSource: CreationSource.WEBAPP,
-          });
-          success.push(email);
-        } catch (error) {
-          failed.push(email);
-        }
-      }
+      const success = results.filter((r) => r.success).map((r) => r.email);
+      const failed = results.filter((r) => !r.success).map((r) => r.email);
 
       return { success, failed };
     },
-    [teamId, inviteMutation]
+    [teamId, inviteMutation, i18n.language]
   );
 
   return (
